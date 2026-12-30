@@ -17,7 +17,7 @@ from numba import cuda
 from xrspatial.dataset_support import supports_dataset
 from xrspatial.geodesic import (INV_2R, WGS84_A2, WGS84_B2, _check_geodesic_memory_backend_aware,
                                 _cpu_geodesic_aspect, _run_gpu_geodesic_aspect)
-from xrspatial.utils import (Z_UNITS, ArrayTypeFunctionMapping, _boundary_to_dask,
+from xrspatial.utils import (Z_UNITS, ArrayTypeFunctionMapping, _boundary_to_dask, _coord_step_sign,
                              _dask_task_name_kwargs, _extract_latlon_coords, _pad_array,
                              _validate_boundary, _validate_raster, cuda_args,
                              get_dataarray_resolution, ngjit, warn_if_unit_mismatch)
@@ -406,7 +406,10 @@ def aspect(agg: xr.DataArray,
     Notes
     -----
     The ``'planar'`` method uses the coordinate spacing directly as the cell
-    size. If the coordinates are in degrees (lat/lon) but the elevation values
+    size, and their order to tell north from south and east from west. Without
+    y coordinates, the first row is taken to be the northernmost.
+
+    If the coordinates are in degrees (lat/lon) but the elevation values
     are in meters, the result is wrong by orders of magnitude. When this
     mismatch is detected, a ``UserWarning`` is emitted suggesting you reproject
     to a projected CRS or use ``method='geodesic'``.
@@ -447,6 +450,10 @@ def aspect(agg: xr.DataArray,
     if method == 'planar':
         warn_if_unit_mismatch(agg, func_name='aspect')
         cellsize_x, cellsize_y = get_dataarray_resolution(agg)
+        # The kernels expect x to increase and y to decrease with the array
+        # index; a negative cell size flips the gradient of a reversed axis.
+        cellsize_x = abs(cellsize_x) * _coord_step_sign(agg, agg.dims[-1])
+        cellsize_y = abs(cellsize_y) * -_coord_step_sign(agg, agg.dims[-2], default=-1.0)
         mapper = ArrayTypeFunctionMapping(
             numpy_func=_run_numpy,
             dask_func=_run_dask_numpy,

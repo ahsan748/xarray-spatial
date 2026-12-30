@@ -648,6 +648,27 @@ def _warn_if_irregular_spacing(raster, dim, res, axis_label):
     )
 
 
+def _coord_step_sign(raster, dim, default=1.0):
+    """Sign of the step along *dim* as the array index increases.
+
+    Returns -1.0 for a descending coordinate (the north-up convention on
+    the y axis), +1.0 otherwise.  Rasters without a usable coordinate on
+    *dim* fall back to *default*; +1.0 is index order.
+
+    The axis is assumed monotonic, the same assumption ``calc_res``
+    already makes when it divides the coordinate span by ``n - 1``.
+    """
+    if dim not in raster.coords:
+        return default
+    values = np.asarray(raster.coords[dim].values)
+    if values.ndim != 1 or values.size < 2:
+        return default
+    if not np.issubdtype(values.dtype, np.number):
+        return default
+    step = float(values[-1]) - float(values[0])
+    return -1.0 if step < 0 else 1.0
+
+
 def get_dataarray_resolution(
     agg: xr.DataArray,
     xdim: str = None,

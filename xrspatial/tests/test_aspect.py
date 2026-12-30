@@ -359,8 +359,9 @@ def _gradient_plane(gx, gy, cellsize_x, cellsize_y, n=7):
     xs = np.arange(n) * cellsize_x
     ys = np.arange(n) * cellsize_y
     z = gx * xs[None, :] + gy * ys[:, None]
+    # Y counts southwards by row, so the y coordinate has to descend.
     return xr.DataArray(
-        z.astype(np.float64), dims=['y', 'x'], coords={'y': ys, 'x': xs},
+        z.astype(np.float64), dims=['y', 'x'], coords={'y': -ys, 'x': xs},
         name='gradient_plane')
 
 
@@ -410,6 +411,62 @@ def test_planar_aspect_oracle_rectangular(
     interior = _aspect_interior(agg)
     expected = _aspect_oracle(gx, gy)
     np.testing.assert_allclose(interior, expected, rtol=1e-4, atol=1e-3)
+
+
+# ---- Axis orientation ----
+#
+# Aspect is a compass bearing, so it must follow the coordinates and not the
+# row and column order. Every raster below holds the same surface.
+
+@pytest.mark.parametrize("backend", _ORACLE_BACKENDS)
+@pytest.mark.parametrize("flip_x", [False, True])
+@pytest.mark.parametrize("flip_y", [False, True])
+@pytest.mark.parametrize("east,north,expected", [
+    (0.0, -1.0, 0.0),
+    (-1.0, 0.0, 90.0),
+    (0.0, 1.0, 180.0),
+    (1.0, 0.0, 270.0),
+    (-1.0, -1.0, 45.0),
+    (1.0, 2.0, 180.0 + np.degrees(np.arctan2(1.0, 2.0))),
+])
+def test_planar_aspect_follows_axis_orientation(
+        backend, flip_x, flip_y, east, north, expected):
+    xs = np.arange(7) * 10.0
+    ys = np.arange(7) * 5.0
+    if flip_x:
+        xs = xs[::-1]
+    if flip_y:
+        ys = ys[::-1]
+    z = east * xs[None, :] + north * ys[:, None]
+    agg = _to_backend(
+        xr.DataArray(z, dims=['y', 'x'], coords={'y': ys, 'x': xs}), backend)
+
+    np.testing.assert_allclose(_aspect_interior(agg), expected, atol=1e-3)
+    np.testing.assert_allclose(
+        _to_numpy(northness(agg))[1:-1, 1:-1],
+        np.cos(np.deg2rad(expected)), atol=1e-5)
+    np.testing.assert_allclose(
+        _to_numpy(eastness(agg))[1:-1, 1:-1],
+        np.sin(np.deg2rad(expected)), atol=1e-5)
+
+
+@pytest.mark.parametrize("ascending_lat", [False, True])
+def test_planar_and_geodesic_aspect_agree_on_orientation(ascending_lat):
+    lat = np.linspace(-0.01, 0.01, 7)
+    if not ascending_lat:
+        lat = lat[::-1]
+    lon = np.linspace(6.0, 6.02, 7)
+    z = 50000.0 * lat[:, None] + 20000.0 * (lon[None, :] - 6.0)
+    agg = xr.DataArray(z, dims=['lat', 'lon'], coords={'lat': lat, 'lon': lon})
+    planar = _aspect_interior(agg)
+    geodesic = _to_numpy(aspect(agg, method='geodesic'))[1:-1, 1:-1]
+    np.testing.assert_allclose(planar, geodesic, atol=1.0)
+
+
+def test_planar_aspect_without_coordinates_is_north_up():
+    z = np.arange(5.0)[:, None] * np.ones(5)  # rises with the row index
+    agg = xr.DataArray(z, dims=['y', 'x'], attrs={'res': (1.0, 1.0)})
+    np.testing.assert_allclose(_aspect_interior(agg), 0.0, atol=1e-3)
 
 
 # Cupy and dask+cupy oracle (separate functions so the cuda/cupy skip
